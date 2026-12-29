@@ -317,6 +317,20 @@ def ask_cmd(
 
     repo = repo.resolve()
     output_dir = (output_dir or repo / ".rekipedia").resolve()
+
+    # Check index staleness (CodeGraph pattern)
+    _db_file = output_dir / "store.db"
+    if _db_file.exists():
+        try:
+            from rekipedia.storage.sqlite_store import SqliteStore
+            from rekipedia.utils.staleness import check_index_staleness
+            with SqliteStore(_db_file) as _st:
+                _stale = check_index_staleness(repo, _st)
+                if _stale.get("is_stale"):
+                    console.print(f"[yellow]{_stale.get('banner')}[/yellow]\n")
+        except Exception:
+            pass
+
     llm_config = _build_llm_config(repo, model)
 
     # ── Early API key validation (issue #156) ────────────────────────────────
@@ -331,7 +345,22 @@ def ask_cmd(
         or os.environ.get("GOOGLE_API_KEY")
         or llm_config.api_key
     )
-    _needs_api_key = not model_name.startswith("ollama/") and not bool(base_url)
+
+    _is_vertex = model_name.startswith("vertex_ai/")
+    _has_adc = False
+    if _is_vertex:
+        try:
+            import google.auth
+            _creds, _proj = google.auth.default()
+            _has_adc = bool(_creds)
+        except Exception:
+            _has_adc = bool(os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"))
+
+    _needs_api_key = (
+        not model_name.startswith("ollama/")
+        and not bool(base_url)
+        and not (_is_vertex and _has_adc)
+    )
 
     if _needs_api_key and not _has_api_key:
         console.print("[bold red]✗[/bold red]  No LLM API key found.")
